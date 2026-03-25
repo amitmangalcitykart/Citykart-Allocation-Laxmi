@@ -1,6 +1,6 @@
 import streamlit as st
 import pandas as pd
-import oracledb
+import cx_oracle
 from sqlalchemy import create_engine, text, types
 import os
 
@@ -33,7 +33,7 @@ with col2:
 # ─────────────────────────────
 # DATABASE CONNECTION
 # ─────────────────────────────
-DB_URL = "oracle+oracledb://Report:Report@10.0.0.15:1521/?service_name=Ginesys"
+DB_URL = "oracle+cx_oracle://Report:Report@10.0.0.15:1521/?service_name=Ginesys"
 
 @st.cache_resource
 def get_engine():
