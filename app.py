@@ -3,6 +3,7 @@ import pandas as pd
 from sqlalchemy import create_engine, text
 import os
 from datetime import datetime
+import oracledb
 
 # ─────────────────────────────
 # PAGE CONFIG
@@ -15,7 +16,7 @@ st.set_page_config(
 # ─────────────────────────────
 # DATABASE CONNECTION
 # ─────────────────────────────
-DB_URL = "oracle+cx_oracle://Report:Report@10.0.0.15:1521/?service_name=Ginesys"
+DB_URL = "oracle+oracledb://Report:Report@10.0.0.15:1521/?service_name=Ginesys"
 
 @st.cache_resource
 def get_engine():
