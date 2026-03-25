@@ -29,9 +29,6 @@ with col2:
 # ─────────────────────────────
 # ORACLE THICK MODE INIT
 # ─────────────────────────────
-oracledb.init_oracle_client(
-    lib_dir=r"C:\oracle\instantclient_19_24\instantclient_23_0"
-)
 
 # ─────────────────────────────
 # DATABASE CONNECTION
