@@ -1,34 +1,16 @@
 import streamlit as st
 import pandas as pd
-import cx_oracle
-from sqlalchemy import create_engine, text, types
+from sqlalchemy import create_engine, text
 import os
+from datetime import datetime
 
 # ─────────────────────────────
-# STREAMLIT CONFIG
+# PAGE CONFIG
 # ─────────────────────────────
-st.set_page_config(layout="wide")
-
-
-col1, col2 = st.columns([7,2])
-
-with col1:
-    st.markdown("""
-        <h1>📊 Citykart Enterprise DB Tool</h1>
-        <p style='color:gray;'>Upload → Compare → Backup → Append / Overwrite / Merge</p>
-    """, unsafe_allow_html=True)
-
-with col2:
-    logo_path = os.path.join(os.path.dirname(__file__), "logo.png")
-    if os.path.exists(logo_path):
-        st.image(logo_path, width=120)
-
-
-
-
-# ─────────────────────────────
-# ORACLE THICK MODE INIT
-# ─────────────────────────────
+st.set_page_config(
+    page_title="Citykart Enterprise DB Tool",
+    layout="wide"
+)
 
 # ─────────────────────────────
 # DATABASE CONNECTION
@@ -37,17 +19,9 @@ DB_URL = "oracle+cx_oracle://Report:Report@10.0.0.15:1521/?service_name=Ginesys"
 
 @st.cache_resource
 def get_engine():
-    return create_engine(DB_URL, pool_size=10, max_overflow=20)
+    return create_engine(DB_URL)
 
 engine = get_engine()
-
-# Test connection
-try:
-    with engine.connect():
-        st.success("✅ Oracle Connected Successfully")
-except Exception as e:
-    st.error(f"❌ Connection Error: {e}")
-
 
 # ─────────────────────────────
 # 🔐 LOGIN UI
@@ -55,10 +29,15 @@ except Exception as e:
 st.sidebar.title("🔐 Login")
 
 users = {
+    # Admins
     "amit": {"password": "amit123", "role": "Admin"},
     "laxmi": {"password": "laxmi123", "role": "Admin"},
+
+    # Operators
     "operator1": {"password": "op123", "role": "Operator"},
     "operator2": {"password": "op123", "role": "Operator"},
+
+    # Viewers
     "viewer1": {"password": "view123", "role": "Viewer"},
     "viewer2": {"password": "view123", "role": "Viewer"},
 }
@@ -86,7 +65,6 @@ can_merge = role in ["Operator", "Admin"]
 def log_action(action_name):
     try:
         with engine.begin() as conn:
-
             conn.execute(text("""
                 BEGIN
                     EXECUTE IMMEDIATE '
@@ -111,175 +89,58 @@ def log_action(action_name):
     except:
         pass
 
-
 # ─────────────────────────────
-# 🔹 FETCH TABLE DATATYPES
+# HEADER WITH RIGHT LOGO
 # ─────────────────────────────
-def get_oracle_table_dtypes(schema, table):
 
-    query = """
-        SELECT COLUMN_NAME, DATA_TYPE, DATA_LENGTH, DATA_PRECISION, DATA_SCALE
-        FROM ALL_TAB_COLUMNS
-        WHERE OWNER = :schema
-        AND TABLE_NAME = :table
-    """
+col1, col2 = st.columns([6,1])
 
-    with engine.connect() as conn:
-        df = pd.read_sql(
-            text(query),
-            conn,
-            params={"schema": schema.upper(), "table": table.upper()}
-        )
-    
-     # 🔹 Normalize column names (IMPORTANT)
-    df.columns = df.columns.str.upper().str.strip()
+with col1:
+    st.markdown(
+        """
+        <h1 style='margin-bottom:0;'>📊 Citykart Enterprise DB Tool</h1>
+        <p style='color:gray; margin-top:0;'>
+        Upload → Compare → Backup → Append / Overwrite / Merge
+        </p>
+        """,
+        unsafe_allow_html=True
+    )
 
-    dtype_map = {}
-
-    for _, row in df.iterrows():
-
-        col = row["COLUMN_NAME"]
-        dtype = row["DATA_TYPE"]
-
-        if dtype == "NUMBER":
-            dtype_map[col] = types.Numeric()
-
-        elif dtype == "VARCHAR2":
-            dtype_map[col] = types.VARCHAR(row["DATA_LENGTH"])
-
-        elif dtype == "CHAR":
-            dtype_map[col] = types.CHAR(row["DATA_LENGTH"])
-
-        elif dtype == "DATE":
-            dtype_map[col] = types.Date()
-
-        elif dtype == "TIMESTAMP":
-            dtype_map[col] = types.DateTime()
-
-        else:
-            dtype_map[col] = types.VARCHAR(255)
-
-    return dtype_map
-
-# ─────────────────────────────
-# CONVERT CSV DATA TO ORACLE DATATYPES
-# ─────────────────────────────
-def convert_dataframe_types(df, dtype_mapping):
-
-    for col, dtype in dtype_mapping.items():
-
-        if col not in df.columns:
-            continue
-
-        try:
-            if isinstance(dtype, types.Numeric):
-                df[col] = pd.to_numeric(df[col], errors="coerce")
-
-            elif isinstance(dtype, types.Date):
-                df[col] = pd.to_datetime(df[col], errors="coerce").dt.date
-
-            elif isinstance(dtype, types.DateTime):
-                df[col] = pd.to_datetime(df[col], errors="coerce")
-
-            else:
-                df[col] = df[col].astype(str)
-
-        except:
-            pass
-
-    return df
+with col2:
+    base_dir = os.path.dirname(__file__)
+    logo_path = os.path.join(base_dir, "logo.png")
+    st.image(logo_path, width=200)
 
 # ─────────────────────────────
 # FILE UPLOAD
 # ─────────────────────────────
-uploaded_file = st.file_uploader(
-    "Upload Data File",
-    type=["csv","xlsx","xlsm","xls","xlsb"]
-)
+uploaded_file = st.file_uploader("Upload CSV File", type=["csv"])
 
 TABLE_SCHEMA = st.text_input("Schema Name", "MISRETAIL").upper()
 TABLE_NAME = st.text_input("Table Name", "T_USER_INPUT_TEMP_TABLE").upper()
 
 if uploaded_file:
 
-    file_name = uploaded_file.name.lower()
+    csv_df = pd.read_csv(uploaded_file)
+    csv_df.columns = csv_df.columns.str.upper()
 
-    # ───────── FILE READ ─────────
-    try:
-        if file_name.endswith(".csv"):
-            csv_df = pd.read_csv(uploaded_file, sep=None, engine="python")
-
-        elif file_name.endswith((".xlsx", ".xls", ".xlsm")):
-            csv_df = pd.read_excel(uploaded_file)
-
-        elif file_name.endswith(".xlsb"):
-            csv_df = pd.read_excel(uploaded_file, engine="pyxlsb")
-
-        else:
-            st.error("Unsupported file format")
-            st.stop()
-
-    except Exception as e:
-        st.error(f"File read error: {e}")
-        st.stop()
-
-    csv_df.columns = (
-        csv_df.columns
-        .str.upper()
-        .str.strip()
-        .str.replace('\n','', regex=False)
-        .str.replace('\t','', regex=False)
-    )
-
-    # ───────── DATABASE READ ─────────
     try:
         with engine.connect() as conn:
             db_df = pd.read_sql(
                 text(f"SELECT * FROM {TABLE_SCHEMA}.{TABLE_NAME}"),
                 conn
             )
-
-        db_df.columns = (
-            db_df.columns
-            .str.upper()
-            .str.strip()
-            .str.replace('\n','', regex=False)
-            .str.replace('\t','', regex=False)
-        )
-
     except Exception as e:
-        st.error(f"Database read error: {e}")
+        st.error(f"Connection Error: {e}")
         st.stop()
 
-    csv_df.columns = (
-        csv_df.columns
-        .str.upper()
-        .str.strip()
-        .str.replace('\n','', regex=False)
-        .str.replace('\t','', regex=False)
-    )
+    db_df.columns = db_df.columns.str.upper()
 
     if set(csv_df.columns) != set(db_df.columns):
-
         st.error("❌ Column mismatch detected.")
-
-        csv_cols = set(csv_df.columns)
-        db_cols = set(db_df.columns)
-
-        st.write("### Columns in File but NOT in DB")
-        st.write(list(csv_cols - db_cols))
-
-        st.write("### Columns in DB but NOT in File")
-        st.write(list(db_cols - csv_cols))
-
         st.stop()
 
     csv_df = csv_df[db_df.columns]
-
-    # Dynamic dtype mapping
-    dtype_mapping = get_oracle_table_dtypes(TABLE_SCHEMA, TABLE_NAME)
-
-    csv_df = convert_dataframe_types(csv_df, dtype_mapping)
 
     # ─────────────────────────────
     # DUPLICATE HANDLING
@@ -315,6 +176,7 @@ if uploaded_file:
     c6.metric("DB Only Rows", len(db_only_rows))
     c7.metric("Duplicate Rows", len(duplicate_data))
 
+    # DISPLAY
     if len(new_rows) > 0:
         st.markdown("## 🆕 New Unique Rows")
         st.dataframe(new_rows)
@@ -337,7 +199,6 @@ if uploaded_file:
 
             try:
                 with engine.begin() as conn:
-
                     try:
                         conn.execute(text(f"DROP TABLE {TABLE_SCHEMA}.{TEMP_TABLE}"))
                     except:
@@ -355,9 +216,7 @@ if uploaded_file:
                     engine,
                     schema=TABLE_SCHEMA,
                     if_exists="replace",
-                    index=False,
-                    chunksize=5000,
-                    dtype=dtype_mapping
+                    index=False
                 )
 
                 log_action("Backup & Overwrite")
@@ -366,6 +225,8 @@ if uploaded_file:
 
             except Exception as e:
                 st.error(f"Operation Failed: {e}")
+    else:
+        st.info("Overwrite disabled for your role")
 
     # ─────────────────────────────
     # APPEND
@@ -376,23 +237,21 @@ if uploaded_file:
             if len(new_rows) == 0:
                 st.warning("No new rows to append.")
             else:
-
                 new_rows.to_sql(
                     TABLE_NAME,
                     engine,
                     schema=TABLE_SCHEMA,
                     if_exists="append",
-                    index=False,
-                    chunksize=5000,
-                    dtype=dtype_mapping
+                    index=False
                 )
 
                 log_action("Append New Rows")
 
                 st.success("Rows appended successfully!")
+    else:
+        st.info("Append disabled for your role")
 
-
-        # ─────────────────────────────
+    # ─────────────────────────────
     # 🛡 BACKUP & APPEND NEW UNIQUE ROWS
     # ─────────────────────────────
     if can_append:
@@ -401,7 +260,6 @@ if uploaded_file:
             if len(new_rows) == 0:
                 st.warning("No new rows to append.")
             else:
-
                 TEMP_TABLE = f"{TABLE_NAME}_TEMP"
 
                 try:
@@ -413,7 +271,7 @@ if uploaded_file:
                         except:
                             pass
 
-                        # Create backup table
+                        # Create backup
                         conn.execute(text(f"""
                             CREATE TABLE {TABLE_SCHEMA}.{TEMP_TABLE}
                             AS SELECT * FROM {TABLE_SCHEMA}.{TABLE_NAME}
@@ -425,9 +283,7 @@ if uploaded_file:
                         engine,
                         schema=TABLE_SCHEMA,
                         if_exists="append",
-                        index=False,
-                        chunksize=5000,
-                        dtype=dtype_mapping
+                        index=False
                     )
 
                     log_action("Backup & Append New Rows")
@@ -436,9 +292,84 @@ if uploaded_file:
 
                 except Exception as e:
                     st.error(f"Operation Failed: {e}")
+    else:
+        st.info("Backup & Append disabled for your role")
+
+    # ─────────────────────────────
+    # 🔑 SMART MERGE (RESTORED)
+    # ─────────────────────────────
+    if can_merge:
+
+        st.markdown("### 🔑 Select Primary Key Column(s)")
+
+        primary_key_columns = st.multiselect(
+            "Select One or More Columns to Form Primary Key",
+            db_df.columns
+        )
+
+        if primary_key_columns:
+
+            composite_key_expression = " || '_' || ".join(
+                [f"t.{col}" for col in primary_key_columns]
+            )
+
+            source_key_expression = " || '_' || ".join(
+                [f"s.{col}" for col in primary_key_columns]
+            )
+
+            sample_row = unique_csv.iloc[0]
+            sample_key = "_".join(
+                [str(sample_row[col]) for col in primary_key_columns]
+            )
+
+            st.markdown("#### 🔎 Sample Composite Key Preview")
+            st.code(sample_key)
+
+            selected_columns = st.multiselect(
+                "Select Columns to Update (leave blank = full row update)",
+                db_df.columns
+            )
+
+            if st.button("🔄 Smart MERGE (Insert + Update)"):
+
+                try:
+                    with engine.begin() as conn:
+
+                        for _, row in unique_csv.iterrows():
+
+                            update_cols = selected_columns if selected_columns else db_df.columns
+
+                            set_clause = ", ".join(
+                                [f"{col} = :{col}" for col in update_cols]
+                            )
+
+                            merge_sql = f"""
+                            MERGE INTO {TABLE_SCHEMA}.{TABLE_NAME} t
+                            USING (
+                                SELECT {",".join([f":{col} AS {col}" for col in db_df.columns])}
+                                FROM dual
+                            ) s
+                            ON ({composite_key_expression} = {source_key_expression})
+                            WHEN MATCHED THEN
+                                UPDATE SET {set_clause}
+                            WHEN NOT MATCHED THEN
+                                INSERT ({",".join(db_df.columns)})
+                                VALUES ({",".join([f"s.{c}" for c in db_df.columns])})
+                            """
+
+                            conn.execute(text(merge_sql), **row.to_dict())
+
+                    log_action("Smart MERGE")
+
+                    st.success("🎉 MERGE Completed Successfully!")
+
+                except Exception as e:
+                    st.error(f"MERGE Failed: {e}")
+    else:
+        st.info("MERGE disabled for your role")
 
 # ─────────────────────────────
-# ROLE ACTIVITY HISTORY
+# 📜 ROLE ACTIVITY HISTORY
 # ─────────────────────────────
 st.markdown("## 📜 Role Activity History")
 
@@ -448,7 +379,6 @@ try:
             text("SELECT * FROM REPORT.T_TOOL_AUDIT_LOG ORDER BY ACTION_TIME DESC"),
             conn
         )
-    
 
     st.dataframe(audit_df, use_container_width=True)
 
